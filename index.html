@@ -1097,7 +1097,18 @@ async function submitFinance(btn) {
 // =====================
 // Asks the Google Sheet script whether the code typed is correct.
 function checkSessionCode(code) {
-  return new Promise(resolve => {
+  const url = APPS_SCRIPT_URL + '?action=check&code=' + encodeURIComponent(code);
+  // Method 1: a normal web request (works on most phones and laptops).
+  const viaFetch = () => {
+    const ctrl = ('AbortController' in window) ? new AbortController() : null;
+    const t = setTimeout(() => ctrl && ctrl.abort(), 20000);
+    return fetch(url + '&t=' + Date.now(), { method: 'GET', redirect: 'follow', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+      .then(r => r.text())
+      .then(txt => { clearTimeout(t); const res = JSON.parse(txt); return res && res.valid ? 'ok' : 'invalid'; })
+      .catch(() => { clearTimeout(t); return 'unreachable'; });
+  };
+  // Method 2: backup, loads the answer as a small script.
+  const viaScript = () => new Promise(resolve => {
     const cb = 'cxCodeCheck_' + Date.now();
     const tag = document.createElement('script');
     const done = (result) => {
@@ -1106,12 +1117,13 @@ function checkSessionCode(code) {
       if (tag.parentNode) tag.parentNode.removeChild(tag);
       resolve(result);
     };
-    const timer = setTimeout(() => done('unreachable'), 12000);
+    const timer = setTimeout(() => done('unreachable'), 20000);
     window[cb] = (res) => done(res && res.valid ? 'ok' : 'invalid');
     tag.onerror = () => done('unreachable');
-    tag.src = APPS_SCRIPT_URL + '?action=check&code=' + encodeURIComponent(code) + '&callback=' + cb;
+    tag.src = url + '&callback=' + cb;
     document.body.appendChild(tag);
   });
+  return viaFetch().then(r => r === 'unreachable' ? viaScript() : r);
 }
 
 async function requireSessionCode(inputId, btn) {
