@@ -320,7 +320,7 @@
       <textarea id="preQ20" placeholder="Describe the change you hope to make..." style="min-height:60px"></textarea>
     </div>
     <div class="btn-actions">
-      <button class="btn btn-primary" onclick="submitPre()">Submit Survey →</button>
+      <button class="btn btn-primary" onclick="submitPre(this)">Submit Survey →</button>
       <button class="btn btn-outline" onclick="clearForm('pre')">Clear Form</button>
     </div>
   </div>
@@ -418,7 +418,7 @@
       <textarea id="legQ20" placeholder="Describe the change you hope to make..." style="min-height:60px"></textarea>
     </div>
     <div class="btn-actions">
-      <button class="btn btn-primary" onclick="submitLegal()">Submit Survey →</button>
+      <button class="btn btn-primary" onclick="submitLegal(this)">Submit Survey →</button>
       <button class="btn btn-outline" onclick="clearForm('legal')">Clear Form</button>
     </div>
   </div>
@@ -456,7 +456,7 @@
         <input type="text" id="finalDate" placeholder="Today's date">
       </div>
     </div>
-    <button class="btn btn-primary" onclick="startQuiz()">Begin Assessment →</button>
+    <button class="btn btn-primary" onclick="startQuiz(this)">Begin Assessment →</button>
   </div>
 
   <div id="finalQuiz" style="display:none">
@@ -565,7 +565,7 @@
       </div>
     </div>
     <div class="btn-actions">
-      <button class="btn btn-primary" onclick="submitFinance()">Submit Evaluation →</button>
+      <button class="btn btn-primary" onclick="submitFinance(this)">Submit Evaluation →</button>
       <button class="btn btn-outline" onclick="clearForm('finance')">Clear Form</button>
       <button class="btn btn-outline" onclick="printForm()">🖨 Print / PDF</button>
     </div>
@@ -591,8 +591,8 @@
 // Even if someone finds the Apps Script URL, submissions without the
 // correct secret token are silently rejected by the backend.
 // ─────────────────────────────────────────────────────────────────────────
-let APPS_SCRIPT_URL = '';
-let SUBMIT_TOKEN = '';
+let APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz2qK0LQ45YGnKCg457xyk7hGvswlfbX-io67eqAoRIJQ9ShIG-7szS_AL3sMkfKMjDJg/exec';
+let SUBMIT_TOKEN = 'mfocx-2026-sheets';
 // =====================================================================
 
 // =====================
@@ -877,18 +877,20 @@ function updateProgress() {
   document.getElementById('progressLabel').textContent = `${answered} / 50 answered`;
 }
 
-function startQuiz() {
+async function startQuiz(btn) {
   const name = document.getElementById('finalName').value.trim();
   if (!name) { alert('Please enter your name to begin.'); return; }
+  if (!(await requireSessionCode('finalOrgCode', btn))) return;
   document.getElementById('finalIntro').style.display = 'none';
   document.getElementById('finalQuiz').style.display = 'block';
   document.getElementById('headerInfo').style.display = 'block';
   document.getElementById('headerName').textContent = name;
 }
 
-function submitQuiz() {
+async function submitQuiz() {
   const unanswered = answers.filter(a => a === null).length;
   if (unanswered > 0 && !confirm(`You have ${unanswered} unanswered question(s). Submit anyway?`)) return;
+  if (!(await requireSessionCode('finalOrgCode', document.getElementById('submitBtn')))) return;
 
   let correct = 0, wrong = 0, skipped = 0;
   const sectionScores = SECTION_DEFS.map(s => ({ ...s, correct: 0, total: s.end - s.start + 1 }));
@@ -984,9 +986,10 @@ function resetQuiz() {
 // =====================
 // PRE-TRAINING SUBMIT
 // =====================
-function submitPre() {
+async function submitPre(btn) {
   const name = document.getElementById('preName').value.trim();
   if (!name) { alert('Please enter your name.'); return; }
+  if (!(await requireSessionCode('preOrgCode', btn))) return;
 
   const ratings = {};
   SELF_RATINGS.forEach((_, i) => {
@@ -1015,9 +1018,10 @@ function submitPre() {
 // =====================
 // LEGAL PRE-TRAINING SUBMIT
 // =====================
-function submitLegal() {
+async function submitLegal(btn) {
   const name = document.getElementById('legName').value.trim();
   if (!name) { alert('Please enter your name.'); return; }
+  if (!(await requireSessionCode('legOrgCode', btn))) return;
 
   const ratings = {};
   LEGAL_RATINGS.forEach((_, i) => {
@@ -1047,9 +1051,10 @@ function submitLegal() {
 // =====================
 // FINANCE SUBMIT
 // =====================
-function submitFinance() {
+async function submitFinance(btn) {
   const staff = document.getElementById('finStaff').value.trim();
   if (!staff) { alert('Please enter the finance staff member name.'); return; }
+  if (!(await requireSessionCode('finOrgCode', btn))) return;
 
   let total = 0, count = 0;
   const ratings = {};
@@ -1084,6 +1089,47 @@ function submitFinance() {
     `Score: ${grandTotal}/30 (${Math.round(grandTotal/30*100)}%). The facilitator will review the results.`;
   document.getElementById('financeForm').style.display = 'none';
   document.getElementById('financeSuccess').classList.add('visible');
+}
+
+
+// =====================
+// SECRET CODE CHECK
+// =====================
+// Asks the Google Sheet script whether the code typed is correct.
+function checkSessionCode(code) {
+  return new Promise(resolve => {
+    const cb = 'cxCodeCheck_' + Date.now();
+    const tag = document.createElement('script');
+    const done = (result) => {
+      clearTimeout(timer);
+      try { delete window[cb]; } catch (e) { window[cb] = undefined; }
+      if (tag.parentNode) tag.parentNode.removeChild(tag);
+      resolve(result);
+    };
+    const timer = setTimeout(() => done('unreachable'), 12000);
+    window[cb] = (res) => done(res && res.valid ? 'ok' : 'invalid');
+    tag.onerror = () => done('unreachable');
+    tag.src = APPS_SCRIPT_URL + '?action=check&code=' + encodeURIComponent(code) + '&callback=' + cb;
+    document.body.appendChild(tag);
+  });
+}
+
+async function requireSessionCode(inputId, btn) {
+  const input = document.getElementById(inputId);
+  const code = input.value.trim();
+  if (!code) { alert('Please enter the code from your facilitator.'); input.focus(); return false; }
+  const oldText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking code…'; }
+  const result = await checkSessionCode(code);
+  if (btn) { btn.disabled = false; btn.textContent = oldText; }
+  if (result === 'ok') return true;
+  if (result === 'invalid') {
+    alert('That code is not correct.\nPlease check the code with your facilitator and try again.');
+  } else {
+    alert('Could not check your code. Please check your internet connection and try again.');
+  }
+  input.focus();
+  return false;
 }
 
 // =====================
@@ -1192,9 +1238,9 @@ function saveScriptUrl() {
 }
 
 function checkSetupBanner() {
-  const savedUrl = localStorage.getItem('cx_script_url');
-  const savedToken = localStorage.getItem('cx_submit_token');
-  if (!savedUrl || !savedUrl.startsWith('https://script.google.com') || !savedToken) {
+  // The sheet address is built into the page now, so participants never see this bar.
+  // It only appears if the facilitator adds ?setup to the end of the link.
+  if (location.search.includes('setup')) {
     document.getElementById('setupBanner').style.display = 'block';
   }
 }
